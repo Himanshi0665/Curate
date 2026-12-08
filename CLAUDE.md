@@ -13,13 +13,18 @@ Agentic AI Developer role.
 - Phase 0 (audit + baseline commit): done.
 - Phase 1 (current): fix the security bugs from the audit, in small batches.
 
+## Done so far
+Chat works with RAG and citation badges, an empty-context guard (no model call
+when nothing relevant is found), a configurable model (GEMINI_CHAT_MODEL) and a
+60s model timeout.
+
 ## Known issues from the audit (check against the code before acting)
-- src/app/api/chat/route.ts logs raw cookies and request bodies.
-- src/backend/actions/indexPdf.ts is in a 'use server' file, so it is a
+- OPEN: src/backend/actions/indexPdf.ts is in a 'use server' file, so it is a
   callable server action with no auth check of its own.
-- src/backend/actions/geminiEmbedding.ts puts the API key in the URL.
-- The document_chunks table has no RLS.
-- Chat may be broken with AI SDK v7.
+- OPEN: the document_chunks table has no RLS.
+- FIXED: src/app/api/chat/route.ts logged raw cookies and request bodies.
+- FIXED: src/backend/actions/geminiEmbedding.ts put the API key in the URL.
+- FIXED: chat was broken with AI SDK v7.
 
 ## Working rules
 - Inspect files before changing them. Never assume something exists.
