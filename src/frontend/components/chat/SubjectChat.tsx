@@ -19,6 +19,9 @@ type CitationSource = {
 // A chat message whose metadata carries the citation sources sent by /api/chat
 type ChatMessage = UIMessage<{ sources?: CitationSource[] }>
 
+// A citation marker: [1], [1, 2], [Source 1] or [Source 1, Source 2]
+const CITATION_PATTERN = /\[((?:Source\s*)?\d+(?:\s*,\s*(?:Source\s*)?\d+)*)\]/gi
+
 // Join the text parts of a message into one string
 function getMessageText(m: ChatMessage) {
   return m.parts.filter(isTextUIPart).map((part) => part.text).join('')
@@ -69,27 +72,29 @@ export default function SubjectChat({ resources }: { resources: Resource[] }) {
     )
   }
 
-  // Replace [1] with a citation badge using message metadata
+  // Replace citation markers with badges using message metadata.
+  // Recognizes [1], [1, 2], [Source 1] and [Source 1, Source 2].
+  // Numbers that don't match a real source are dropped (no fake badges).
   function renderContentWithCitations(m: ChatMessage) {
     const content = getMessageText(m)
     const latestSources = m.metadata?.sources || []
 
-    const parts = content.split(/(\[\d+\])/g)
-    
+    // The capture group makes split() put each marker's inner text at the odd indexes
+    const parts = content.split(CITATION_PATTERN)
+
     return parts.map((part: string, i: number) => {
-      const match = part.match(/\[(\d+)\]/)
-      if (match) {
-        const index = parseInt(match[1], 10)
+      if (i % 2 === 0) return <span key={i}>{part}</span>
+
+      const numbers = [...new Set((part.match(/\d+/g) || []).map(n => parseInt(n, 10)))]
+      return numbers.map((index) => {
         const source = latestSources.find(s => s.index === index)
-        if (source) {
-          return (
-            <span key={i} className="inline-flex items-center mx-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-neutral-200 text-neutral-600 cursor-help" title={`Source Context`}>
-              {source.file_name}, p. {source.page_number}
-            </span>
-          )
-        }
-      }
-      return <span key={i}>{part}</span>
+        if (!source) return null
+        return (
+          <span key={`${i}-${index}`} className="inline-flex items-center mx-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-neutral-200 text-neutral-600 cursor-help" title={`Source Context`}>
+            {source.file_name}, p. {source.page_number}
+          </span>
+        )
+      })
     })
   }
 

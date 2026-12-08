@@ -1,12 +1,26 @@
 import { createClient } from '@/backend/supabase/server';
-import { google } from '@ai-sdk/google';
-import { convertToModelMessages, isTextUIPart, streamText, type UIMessage } from 'ai';
+import { google, type GoogleLanguageModelOptions } from '@ai-sdk/google';
+import {
+  convertToModelMessages,
+  createUIMessageStream,
+  createUIMessageStreamResponse,
+  isTextUIPart,
+  streamText,
+  type UIMessage
+} from 'ai';
 import { getGeminiEmbedding } from '@/backend/actions/geminiEmbedding';
 const RAG_CONFIG = {
   MATCH_COUNT: 5,
-  SIMILARITY_THRESHOLD: 0.7,
-  MAX_OUTPUT_TOKENS: 512
+  // Minimum cosine similarity for a chunk to count as relevant. Chosen from measured
+  // scores on a real PDF: relevant chunks scored ~0.62+, an unrelated question topped
+  // out at ~0.54. Only 3 test questions, so re-tune this with an evaluation set later.
+  SIMILARITY_THRESHOLD: 0.6,
+  // Gemini 3.x thinking tokens count against this limit, so leave room for the answer.
+  MAX_OUTPUT_TOKENS: 2048
 };
+
+// Fixed reply when no chunk passes the threshold (the model is not called).
+const NO_ANSWER_TEXT = 'I cannot find the answer in the provided resources.';
 
 // Chat model can be changed with GEMINI_CHAT_MODEL (e.g. when a model is overloaded).
 // Embeddings are separate and always use gemini-embedding-2.
@@ -64,6 +78,22 @@ export async function POST(req: Request) {
     return new Response('Internal Server Error', { status: 500 });
   }
 
+  // Empty-context guard: with no relevant chunks, don't call the model at all
+  // (it may answer from general knowledge). Send the fixed reply in the same
+  // UI message stream format the chat expects.
+  if (!chunks || chunks.length === 0) {
+    const stream = createUIMessageStream({
+      execute: ({ writer }) => {
+        writer.write({ type: 'start', messageMetadata: { sources: [] } });
+        writer.write({ type: 'text-start', id: 'no-answer' });
+        writer.write({ type: 'text-delta', id: 'no-answer', delta: NO_ANSWER_TEXT });
+        writer.write({ type: 'text-end', id: 'no-answer' });
+        writer.write({ type: 'finish' });
+      }
+    });
+    return createUIMessageStreamResponse({ stream });
+  }
+
   // 3. Format Context for Claude and for the Client
   let contextText = '';
   const authoritativeSources = chunks?.map((chunk: any, index: number) => {
@@ -104,6 +134,13 @@ ${contextText}
       system: systemPrompt,
       messages: modelMessages,
       maxOutputTokens: RAG_CONFIG.MAX_OUTPUT_TOKENS,
+      // Keep thinking short so most of the token budget goes to the answer.
+      // thinkingLevel is the Gemini 3+ control (thinkingBudget is for Gemini 2.5).
+      providerOptions: {
+        google: {
+          thinkingConfig: { thinkingLevel: 'low' }
+        } satisfies GoogleLanguageModelOptions
+      },
     });
 
     return result.toUIMessageStreamResponse({
