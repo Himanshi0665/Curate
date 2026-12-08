@@ -8,6 +8,10 @@ const RAG_CONFIG = {
   MAX_OUTPUT_TOKENS: 512
 };
 
+// Chat model can be changed with GEMINI_CHAT_MODEL (e.g. when a model is overloaded).
+// Embeddings are separate and always use gemini-embedding-2.
+const CHAT_MODEL = process.env.GEMINI_CHAT_MODEL || 'gemini-3.7-flash';
+
 export async function POST(req: Request) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
@@ -96,7 +100,7 @@ ${contextText}
     const modelMessages = await convertToModelMessages(recentMessages);
 
     const result = await streamText({
-      model: google('gemini-3.7-flash'),
+      model: google(CHAT_MODEL),
       system: systemPrompt,
       messages: modelMessages,
       maxOutputTokens: RAG_CONFIG.MAX_OUTPUT_TOKENS,
