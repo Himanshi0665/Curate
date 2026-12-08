@@ -33,7 +33,7 @@ export default function SubjectChat({ resources }: { resources: Resource[] }) {
   const [transport] = useState(
     () => new DefaultChatTransport<ChatMessage>({ api: '/api/chat' })
   )
-  const { messages, sendMessage, status } = useChat<ChatMessage>({ transport })
+  const { messages, sendMessage, regenerate, status, error } = useChat<ChatMessage>({ transport })
   const isLoading = status === 'submitted' || status === 'streaming'
   
   const [localInput, setLocalInput] = useState('')
@@ -48,6 +48,12 @@ export default function SubjectChat({ resources }: { resources: Resource[] }) {
     )
 
     setLocalInput('')
+  }
+
+  // Re-send the last question after a failed request
+  const handleRetry = () => {
+    if (isLoading) return
+    regenerate({ body: { activeResourceIds } })
   }
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
@@ -138,6 +144,21 @@ export default function SubjectChat({ resources }: { resources: Resource[] }) {
               </div>
             )
           })}
+          {error && (
+            <div className="flex justify-start">
+              <div className="flex items-center gap-3 rounded-xl px-5 py-3 text-sm bg-red-50 border border-red-200 text-red-700">
+                <span>Something went wrong. Please try again.</span>
+                <button
+                  type="button"
+                  onClick={handleRetry}
+                  disabled={isLoading}
+                  className="font-medium underline hover:text-red-900 disabled:opacity-50"
+                >
+                  Try again
+                </button>
+              </div>
+            </div>
+          )}
           <div ref={messagesEndRef} />
         </div>
 
