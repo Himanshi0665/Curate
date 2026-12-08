@@ -1,6 +1,6 @@
 import { createClient } from '@/backend/supabase/server';
 import { google } from '@ai-sdk/google';
-import { streamText } from 'ai';
+import { convertToModelMessages, isTextUIPart, streamText, type UIMessage } from 'ai';
 import { getGeminiEmbedding } from '@/backend/actions/geminiEmbedding';
 const RAG_CONFIG = {
   MATCH_COUNT: 5,
@@ -17,7 +17,7 @@ export async function POST(req: Request) {
   }
 
   const rawBody = await req.text();
-  let body;
+  let body: { messages: UIMessage[]; activeResourceIds: string[] };
   try {
     body = JSON.parse(rawBody);
   } catch (e) {
@@ -36,8 +36,14 @@ export async function POST(req: Request) {
     return new Response('Last message must be from user', { status: 400 });
   }
 
+  // The question is stored in the message's text parts
+  const questionText = lastMessage.parts
+    .filter(isTextUIPart)
+    .map((part) => part.text)
+    .join('');
+
   // 1. Embed the user's query
-  const formattedQuery = `task: search result | query: ${lastMessage.content}`;
+  const formattedQuery = `task: search result | query: ${questionText}`;
   const queryEmbedding = await getGeminiEmbedding(formattedQuery);
 
   // 2. Perform Similarity Search
@@ -86,18 +92,26 @@ ${contextText}
   const recentMessages = messages.slice(-5);
 
   try {
+    // UI messages (with parts) must be converted to model messages for streamText
+    const modelMessages = await convertToModelMessages(recentMessages);
+
     const result = await streamText({
       model: google('gemini-3.7-flash'),
       system: systemPrompt,
-      messages: recentMessages,
+      messages: modelMessages,
       maxOutputTokens: RAG_CONFIG.MAX_OUTPUT_TOKENS,
     });
 
     return result.toUIMessageStreamResponse({
-      messageMetadata: () => ({ sources: authoritativeSources })
+      messageMetadata: () => ({ sources: authoritativeSources }),
+      // Errors that happen while streaming: log on the server, send a generic message
+      onError: (err) => {
+        console.error('streamText stream error:', err);
+        return 'Something went wrong';
+      }
     });
-  } catch (err: any) {
-    console.error('streamText error:', err.message || err);
-    return new Response(JSON.stringify({ error: err.message }), { status: 500 });
+  } catch (err) {
+    console.error('streamText error:', err);
+    return new Response(JSON.stringify({ error: 'Something went wrong' }), { status: 500 });
   }
 }

@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react'
 import { useChat } from '@ai-sdk/react'
+import { DefaultChatTransport, isTextUIPart, type UIMessage } from 'ai'
 
 type Resource = {
   id: string
@@ -15,19 +16,25 @@ type CitationSource = {
   page_number: number
 }
 
+// A chat message whose metadata carries the citation sources sent by /api/chat
+type ChatMessage = UIMessage<{ sources?: CitationSource[] }>
+
+// Join the text parts of a message into one string
+function getMessageText(m: ChatMessage) {
+  return m.parts.filter(isTextUIPart).map((part) => part.text).join('')
+}
+
 export default function SubjectChat({ resources }: { resources: Resource[] }) {
   // Select all resources by default
   const [activeResourceIds, setActiveResourceIds] = useState<string[]>(
     resources.map((r) => r.id)
   )
 
-  const chatResult = useChat({
-    api: '/api/chat',
-    body: {
-      activeResourceIds,
-    }
-  } as any) as any
-  const { messages, sendMessage, isLoading } = chatResult
+  const [transport] = useState(
+    () => new DefaultChatTransport<ChatMessage>({ api: '/api/chat' })
+  )
+  const { messages, sendMessage, status } = useChat<ChatMessage>({ transport })
+  const isLoading = status === 'submitted' || status === 'streaming'
   
   const [localInput, setLocalInput] = useState('')
 
@@ -36,7 +43,7 @@ export default function SubjectChat({ resources }: { resources: Resource[] }) {
     if (!localInput.trim() || isLoading) return
     
     sendMessage(
-      { role: 'user', content: localInput },
+      { text: localInput },
       { body: { activeResourceIds } }
     )
 
@@ -57,9 +64,9 @@ export default function SubjectChat({ resources }: { resources: Resource[] }) {
   }
 
   // Replace [1] with a citation badge using message metadata
-  function renderContentWithCitations(m: any) {
-    const content = m.content || ''
-    const latestSources = (m.metadata?.sources as CitationSource[]) || []
+  function renderContentWithCitations(m: ChatMessage) {
+    const content = getMessageText(m)
+    const latestSources = m.metadata?.sources || []
 
     const parts = content.split(/(\[\d+\])/g)
     
@@ -119,14 +126,14 @@ export default function SubjectChat({ resources }: { resources: Resource[] }) {
             </div>
           )}
           
-          {messages.map((m: any) => {
-            const hasContent = m.content && m.content.trim().length > 0;
+          {messages.map((m) => {
+            const hasContent = getMessageText(m).trim().length > 0;
             if (m.role === 'assistant' && !hasContent) return null;
             
             return (
               <div key={m.id} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                 <div className={`max-w-[85%] rounded-xl px-5 py-4 text-[15px] ${m.role === 'user' ? 'bg-neutral-900 text-white' : 'bg-white border border-neutral-200 text-neutral-900 shadow-sm'}`}>
-                  <div className="whitespace-pre-wrap leading-relaxed">{m.role === 'user' ? m.content : renderContentWithCitations(m)}</div>
+                  <div className="whitespace-pre-wrap leading-relaxed">{m.role === 'user' ? getMessageText(m) : renderContentWithCitations(m)}</div>
                 </div>
               </div>
             )
