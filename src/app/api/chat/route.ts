@@ -6,7 +6,8 @@ import {
   createUIMessageStreamResponse,
   isTextUIPart,
   streamText,
-  type UIMessage
+  type UIMessage,
+  type UIMessageChunk
 } from 'ai';
 import { getGeminiEmbedding } from '@/backend/actions/geminiEmbedding';
 const RAG_CONFIG = {
@@ -16,7 +17,10 @@ const RAG_CONFIG = {
   // out at ~0.54. Only 3 test questions, so re-tune this with an evaluation set later.
   SIMILARITY_THRESHOLD: 0.6,
   // Gemini 3.x thinking tokens count against this limit, so leave room for the answer.
-  MAX_OUTPUT_TOKENS: 2048
+  MAX_OUTPUT_TOKENS: 2048,
+  // Upper limit for the whole model call, retries included. Without it, a request
+  // Google never answers waits for Node's default 5-minute headers timeout.
+  MODEL_TIMEOUT_MS: 60_000
 };
 
 // Fixed reply when no chunk passes the threshold (the model is not called).
@@ -134,6 +138,7 @@ ${contextText}
       system: systemPrompt,
       messages: modelMessages,
       maxOutputTokens: RAG_CONFIG.MAX_OUTPUT_TOKENS,
+      timeout: { totalMs: RAG_CONFIG.MODEL_TIMEOUT_MS },
       // Keep thinking short so most of the token budget goes to the answer.
       // thinkingLevel is the Gemini 3+ control (thinkingBudget is for Gemini 2.5).
       providerOptions: {
@@ -143,7 +148,7 @@ ${contextText}
       },
     });
 
-    return result.toUIMessageStreamResponse({
+    const uiStream = result.toUIMessageStream({
       messageMetadata: () => ({ sources: authoritativeSources }),
       // Errors that happen while streaming: log on the server, send a generic message
       onError: (err) => {
@@ -151,6 +156,24 @@ ${contextText}
         return 'Something went wrong';
       }
     });
+
+    // A timeout ends the stream with an 'abort' chunk, which the chat UI treats
+    // like the user pressing stop (no message, no error). Turn it into an error
+    // so the UI shows "Something went wrong" with a Try again button.
+    const stream = uiStream.pipeThrough(
+      new TransformStream<UIMessageChunk, UIMessageChunk>({
+        transform(chunk, controller) {
+          if (chunk.type === 'abort') {
+            console.error('streamText aborted:', chunk.reason);
+            controller.enqueue({ type: 'error', errorText: 'Something went wrong' });
+          } else {
+            controller.enqueue(chunk);
+          }
+        }
+      })
+    );
+
+    return createUIMessageStreamResponse({ stream });
   } catch (err) {
     console.error('streamText error:', err);
     return new Response(JSON.stringify({ error: 'Something went wrong' }), { status: 500 });
