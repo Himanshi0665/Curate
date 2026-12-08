@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport, isTextUIPart, type UIMessage } from 'ai'
+import Markdown, { type Components } from 'react-markdown'
 
 type Resource = {
   id: string
@@ -27,6 +28,65 @@ function getMessageText(m: ChatMessage) {
   return m.parts.filter(isTextUIPart).map((part) => part.text).join('')
 }
 
+// Citations inside Markdown: before rendering, each marker becomes an empty
+// Markdown link to "#cite-1-2" (the source numbers). The custom <a> renderer
+// below turns those links into badges. This keeps badges working inside bold
+// text, lists and headings, without allowing any raw HTML.
+const CITE_HREF_PREFIX = '#cite-'
+
+// Code blocks (```...```) and inline code (`...`) are left untouched
+const CODE_PATTERN = /(```[\s\S]*?```|`[^`\n]*`)/
+
+function citationsToLinks(text: string) {
+  return text
+    .split(CODE_PATTERN)
+    .map((piece, i) => {
+      if (i % 2 === 1) return piece // odd indexes are code (from the capture group)
+      return piece.replace(CITATION_PATTERN, (_marker, inner: string) => {
+        const numbers = [...new Set(inner.match(/\d+/g) || [])]
+        return `[](${CITE_HREF_PREFIX}${numbers.join('-')})`
+      })
+    })
+    .join('')
+}
+
+// Tailwind's reset removes list bullets, heading sizes etc., so style Markdown here
+const MARKDOWN_CLASSES = [
+  'leading-relaxed space-y-3',
+  '[&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1',
+  '[&_h1]:text-lg [&_h1]:font-semibold [&_h2]:text-base [&_h2]:font-semibold [&_h3]:font-semibold',
+  '[&_strong]:font-semibold [&_em]:italic',
+  '[&_code]:font-mono [&_code]:text-[13px] [&_code]:bg-neutral-100 [&_code]:px-1 [&_code]:py-0.5 [&_code]:rounded',
+  '[&_pre]:bg-neutral-100 [&_pre]:p-3 [&_pre]:rounded-lg [&_pre]:overflow-x-auto [&_pre_code]:bg-transparent [&_pre_code]:p-0',
+  '[&_blockquote]:border-l-2 [&_blockquote]:border-neutral-300 [&_blockquote]:pl-3 [&_blockquote]:text-neutral-600',
+].join(' ')
+
+function markdownComponents(sources: CitationSource[]): Components {
+  return {
+    a: ({ href, children }) => {
+      if (href?.startsWith(CITE_HREF_PREFIX)) {
+        const numbers = href.slice(CITE_HREF_PREFIX.length).split('-').map(n => parseInt(n, 10))
+        // Numbers that don't match a real source are dropped (no fake badges)
+        return numbers.map((index) => {
+          const source = sources.find(s => s.index === index)
+          if (!source) return null
+          return (
+            <span key={index} className="inline-flex items-center mx-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-neutral-200 text-neutral-600 cursor-help" title={`Source Context`}>
+              {source.file_name}, p. {source.page_number}
+            </span>
+          )
+        })
+      }
+      // Ordinary links: open in a new tab, without giving the new page access to this one
+      return (
+        <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
+          {children}
+        </a>
+      )
+    }
+  }
+}
+
 export default function SubjectChat({ resources }: { resources: Resource[] }) {
   // Select all resources by default
   const [activeResourceIds, setActiveResourceIds] = useState<string[]>(
@@ -38,7 +98,13 @@ export default function SubjectChat({ resources }: { resources: Resource[] }) {
   )
   const { messages, sendMessage, regenerate, status, error } = useChat<ChatMessage>({ transport })
   const isLoading = status === 'submitted' || status === 'streaming'
-  
+
+  // Show the typing indicator until the first words of the answer arrive.
+  // (status can already be 'streaming' before any text, e.g. while the model thinks.)
+  const lastMessage = messages[messages.length - 1]
+  const answerHasText = lastMessage?.role === 'assistant' && getMessageText(lastMessage).trim().length > 0
+  const isWaitingForAnswer = isLoading && !answerHasText
+
   const [localInput, setLocalInput] = useState('')
 
   const handleFormSubmit = (e: React.FormEvent) => {
@@ -64,7 +130,7 @@ export default function SubjectChat({ resources }: { resources: Resource[] }) {
   // Auto-scroll to bottom
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
+  }, [messages, isWaitingForAnswer])
 
   function toggleResource(id: string) {
     setActiveResourceIds(prev => 
@@ -72,30 +138,16 @@ export default function SubjectChat({ resources }: { resources: Resource[] }) {
     )
   }
 
-  // Replace citation markers with badges using message metadata.
-  // Recognizes [1], [1, 2], [Source 1] and [Source 1, Source 2].
-  // Numbers that don't match a real source are dropped (no fake badges).
-  function renderContentWithCitations(m: ChatMessage) {
-    const content = getMessageText(m)
-    const latestSources = m.metadata?.sources || []
-
-    // The capture group makes split() put each marker's inner text at the odd indexes
-    const parts = content.split(CITATION_PATTERN)
-
-    return parts.map((part: string, i: number) => {
-      if (i % 2 === 0) return <span key={i}>{part}</span>
-
-      const numbers = [...new Set((part.match(/\d+/g) || []).map(n => parseInt(n, 10)))]
-      return numbers.map((index) => {
-        const source = latestSources.find(s => s.index === index)
-        if (!source) return null
-        return (
-          <span key={`${i}-${index}`} className="inline-flex items-center mx-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-neutral-200 text-neutral-600 cursor-help" title={`Source Context`}>
-            {source.file_name}, p. {source.page_number}
-          </span>
-        )
-      })
-    })
+  // Render an assistant answer as Markdown, with citation markers turned into badges.
+  // skipHtml drops any raw HTML: answers can quote untrusted PDF text.
+  function renderAssistantMarkdown(m: ChatMessage) {
+    return (
+      <div className={MARKDOWN_CLASSES}>
+        <Markdown skipHtml components={markdownComponents(m.metadata?.sources || [])}>
+          {citationsToLinks(getMessageText(m))}
+        </Markdown>
+      </div>
+    )
   }
 
   return (
@@ -144,11 +196,27 @@ export default function SubjectChat({ resources }: { resources: Resource[] }) {
             return (
               <div key={m.id} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                 <div className={`max-w-[85%] rounded-xl px-5 py-4 text-[15px] ${m.role === 'user' ? 'bg-neutral-900 text-white' : 'bg-white border border-neutral-200 text-neutral-900 shadow-sm'}`}>
-                  <div className="whitespace-pre-wrap leading-relaxed">{m.role === 'user' ? getMessageText(m) : renderContentWithCitations(m)}</div>
+                  {m.role === 'user' ? (
+                    <div className="whitespace-pre-wrap leading-relaxed">{getMessageText(m)}</div>
+                  ) : (
+                    renderAssistantMarkdown(m)
+                  )}
                 </div>
               </div>
             )
           })}
+          {isWaitingForAnswer && (
+            <div className="flex justify-start" role="status" aria-live="polite">
+              <div className="flex items-center gap-3 rounded-xl px-5 py-4 text-[15px] bg-white border border-neutral-200 text-neutral-500 shadow-sm">
+                <span className="flex items-center gap-1" aria-hidden="true">
+                  <span className="h-1.5 w-1.5 rounded-full bg-neutral-400 animate-bounce [animation-delay:-0.3s]" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-neutral-400 animate-bounce [animation-delay:-0.15s]" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-neutral-400 animate-bounce" />
+                </span>
+                <span>Thinking…</span>
+              </div>
+            </div>
+          )}
           {error && (
             <div className="flex justify-start">
               <div className="flex items-center gap-3 rounded-xl px-5 py-3 text-sm bg-red-50 border border-red-200 text-red-700">
