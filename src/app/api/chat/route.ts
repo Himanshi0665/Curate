@@ -13,12 +13,10 @@ export async function POST(req: Request) {
   const { data: { user } } = await supabase.auth.getUser();
 
   if (!user) {
-    console.error('API /chat 401 - user is null. Cookies:', req.headers.get('cookie'));
     return new Response('Unauthorized', { status: 401 });
   }
 
   const rawBody = await req.text();
-  console.log('API /chat raw text:', rawBody);
   let body;
   try {
     body = JSON.parse(rawBody);
@@ -29,7 +27,6 @@ export async function POST(req: Request) {
   const { messages, activeResourceIds } = body;
 
   if (!activeResourceIds || activeResourceIds.length === 0) {
-    console.log('API /chat no resources selected', body);
     return new Response('No resources selected', { status: 400 });
   }
 

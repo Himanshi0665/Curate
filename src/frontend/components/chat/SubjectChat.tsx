@@ -27,7 +27,6 @@ export default function SubjectChat({ resources }: { resources: Resource[] }) {
       activeResourceIds,
     }
   } as any) as any
-  console.log('USECHAT KEYS', Object.keys(chatResult || {}))
   const { messages, sendMessage, isLoading } = chatResult
   
   const [localInput, setLocalInput] = useState('')
