@@ -1,36 +1,122 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Curate
 
-## Getting Started
+**An AI study workspace where you upload your PDFs, ask questions, and get answers that cite the file and page they came from.**
 
-First, run the development server:
+Curate answers only from your own study material. If your PDFs don't contain anything relevant, it says so instead of guessing.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+**Built with:** Next.js 16, React 19, TypeScript, Tailwind CSS, Supabase (Auth, Postgres + pgvector, Storage), Gemini and the Vercel AI SDK.
+
+<!-- Add screenshots here, for example:
+![Chat with citations](docs/chat.png)
+-->
+
+## Features
+
+- **Goal-based setup.** Choose school, college or interview prep, set a deadline, add subjects and upload PDFs for each one.
+- **Chat with your PDFs.** Each subject has its own chat, and you choose which PDFs to search.
+- **Page-level citations.** Answers show badges such as `notes.pdf, p. 12`. Citation numbers that don't match a retrieved source are not shown.
+- **No-match guard.** When no relevant text is found, the app sends a fixed reply and doesn't call the chat model.
+- **Clear error handling.** Model calls stop after 60 seconds, and the chat shows a "Try again" button.
+- **Safe formatting.** Answers support Markdown, and raw HTML is dropped because answers can quote untrusted PDF text.
+
+## How it works
+
+```mermaid
+flowchart TD
+  subgraph Upload
+    A[PDF] --> B[Extract text page by page]
+    B --> C[Split into overlapping chunks]
+    C --> D[Create Gemini embeddings]
+    D --> E[(Supabase Postgres + pgvector)]
+  end
+  subgraph Chat
+    Q[Question] --> F[Embed the question]
+    F --> G[Find the top 5 similar chunks]
+    E --> G
+    G --> H{Relevant chunks found?}
+    H -->|No| I[Fixed reply, no chat model call]
+    H -->|Yes| J[Gemini answers from the chunks]
+    J --> K[Streamed answer with citations]
+  end
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+| Setting | Value |
+|---|---|
+| Chunk size | About 1,000 characters, with a 200-character overlap |
+| Embeddings | `gemini-embedding-2`, 1,536 dimensions |
+| Retrieval | Top 5 chunks with cosine similarity above 0.6 |
+| Chat model | `gemini-3.7-flash` by default, set with `GEMINI_CHAT_MODEL` |
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+The 0.6 threshold was chosen from a small manual check with 3 questions, so it still needs a proper evaluation.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Getting started
 
-## Learn More
+You need Node.js 20.9 or newer, a [Supabase](https://supabase.com) project and a Gemini API key.
 
-To learn more about Next.js, take a look at the following resources:
+1. Clone the repo and install the packages:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+   ```bash
+   git clone https://github.com/Himanshi0665/Curate.git
+   cd Curate
+   npm install
+   ```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+2. In a new Supabase project, open the SQL Editor and run [`supabase/schema.sql`](supabase/schema.sql). It creates the tables, the search function and the private storage bucket. You don't need to run the file in `supabase/migrations`.
 
-## Deploy on Vercel
+3. Copy the example environment file and fill in your keys:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+   ```bash
+   cp .env.example .env.local
+   ```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+   | Variable | Purpose |
+   |---|---|
+   | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL |
+   | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon/public key |
+   | `GOOGLE_GENERATIVE_AI_API_KEY` | Gemini key for embeddings and chat |
+   | `GEMINI_CHAT_MODEL` | Optional: use a different Gemini chat model |
+
+4. Start the app and open [http://localhost:3000](http://localhost:3000):
+
+   ```bash
+   npm run dev
+   ```
+
+## Project structure
+
+```
+src/
+├── app/                  Pages and API routes
+│   ├── api/chat/         Retrieval and streamed answers
+│   ├── api/reindex/      Re-processes PDFs that failed to index
+│   ├── dashboard/        Subjects, uploads and chat pages
+│   ├── login/
+│   └── onboarding/
+├── backend/
+│   ├── actions/          Auth, uploads, PDF indexing, embeddings
+│   └── supabase/         Supabase clients
+└── frontend/             UI components and styles
+supabase/
+└── schema.sql            Tables, access policies, vector search
+```
+
+## Current limitations
+
+- This is a demo project. Security hardening is still in progress, so don't use it for private documents yet.
+- Only PDFs with selectable text work. Scanned pages are not supported because there is no OCR.
+- Chat history is not saved after you leave or refresh the page.
+- There are no automated tests or answer-quality evaluation yet.
+
+## Roadmap: Curate 2.0
+
+The next version aims to turn Curate into an agentic study coach. These parts are **planned, not built yet**:
+
+- [ ] Finish security hardening
+- [ ] Python backend with FastAPI and LangGraph
+- [ ] Agent memory
+- [ ] MCP tools
+- [ ] Evaluation and guardrails
+
+## Author
+
+**Himanshi Sharma** · [GitHub](https://github.com/Himanshi0665) · [LinkedIn](https://www.linkedin.com/in/himanshiiisharma/)
